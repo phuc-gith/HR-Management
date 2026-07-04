@@ -43,6 +43,19 @@ const BenefitsManager = () => {
   useEffect(() => {
     const loadData = async () => { await fetchData(); };
     loadData();
+
+    const channel = supabase
+      .channel('admin-employee-benefits')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'employee_benefits' },
+        () => fetchData()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   // 1. Thêm mới một gói phúc lợi vào danh mục tổng công ty
@@ -64,7 +77,7 @@ const BenefitsManager = () => {
       message.success('Đã áp dụng phúc lợi cho nhân sự thành công!');
       assignForm.resetFields();
       fetchData();
-    } catch (err) {
+    } catch {
       message.error('Nhân sự này đã được gán gói phúc lợi này trước đó!');
     }
   };

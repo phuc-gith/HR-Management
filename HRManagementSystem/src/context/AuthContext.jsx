@@ -8,33 +8,37 @@ export const AuthProvider = ({ children }) => {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // ==========================================
-  // BƯỚC 1: ĐỊNH NGHĨA HÀM TRƯỚC
-  // ==========================================
-  const fetchProfile = async (userId) => {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .maybeSingle(); 
-  
-  if (!error && data) {
-    setProfile(data);
-  } else {
+  const fetchProfile = async (userId, email) => {
+    let { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
 
-    setProfile(null); 
-  }
-  setLoading(false);
-};
+    if ((!data || error) && email) {
+      const fallback = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('email', email)
+        .maybeSingle();
+      data = fallback.data;
+      error = fallback.error;
+    }
 
-  // ==========================================
-  // BƯỚC 2: GỌI HÀM TRONG USEEFFECT SAU
-  // ==========================================
+    if (!error && data) {
+      setProfile(data);
+    } else {
+      setProfile(null);
+    }
+    setLoading(false);
+    return data || null;
+  };
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
       if (session?.user) {
-        fetchProfile(session.user.id); // Gọi ở đây hoàn toàn hợp lệ vì hàm đã khai báo ở trên
+        fetchProfile(session.user.id, session.user.email);
       } else {
         setLoading(false);
       }
@@ -43,7 +47,8 @@ export const AuthProvider = ({ children }) => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
       if (session?.user) {
-        fetchProfile(session.user.id);
+        setLoading(true);
+        fetchProfile(session.user.id, session.user.email);
       } else {
         setProfile(null);
         setLoading(false);
@@ -56,7 +61,13 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
-    return data;
+    const profileData = data.user ? await fetchProfile(data.user.id, data.user.email) : null;
+    return { ...data, profile: profileData };
+  };
+
+  const refreshProfile = async () => {
+    if (!user?.id) return null;
+    return fetchProfile(user.id, user.email);
   };
 
   const logout = async () => {
@@ -64,7 +75,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, profile, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, profile, loading, login, logout, refreshProfile }}>
       {!loading && children}
     </AuthContext.Provider>
   );

@@ -34,6 +34,19 @@ const LeaveRequestsManager = () => {
       await fetchLeaveRequests();
     };
     loadData();
+
+    const channel = supabase
+      .channel('admin-leave-requests')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'leave_requests' },
+        () => fetchLeaveRequests()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   // 2. Hàm xử lý Duyệt hoặc Từ chối đơn từ (AD-HRM05)

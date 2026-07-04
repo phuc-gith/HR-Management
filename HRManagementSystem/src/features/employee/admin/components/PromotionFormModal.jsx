@@ -1,6 +1,5 @@
 import React, { useEffect } from 'react';
 import { Modal, Form, Input, Select, DatePicker, InputNumber, Row, Col } from 'antd';
-import dayjs from 'dayjs';
 
 const PromotionFormModal = ({ open, onCancel, onSave, employees, loading }) => {
   const [form] = Form.useForm();

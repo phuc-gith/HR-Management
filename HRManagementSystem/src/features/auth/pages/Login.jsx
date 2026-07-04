@@ -12,9 +12,9 @@ const Login = () => {
   const onFinish = async (values) => {
     setLoading(true);
     try {
-      await login(values.email, values.password);
+      const { profile } = await login(values.email, values.password);
       message.success('Đăng nhập hệ thống thành công!');
-      navigate('/'); 
+      navigate(profile?.role === 'Admin' ? '/' : '/employee/portal', { replace: true });
     } catch (error) {
       message.error('Tài khoản hoặc mật khẩu không chính xác: ' + error.message);
     } finally {

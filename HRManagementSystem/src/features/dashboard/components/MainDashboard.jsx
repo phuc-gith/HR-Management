@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Card, Row, Col, Statistic, Progress, Space, App } from 'antd';
 import { UserOutlined, FileTextOutlined, DollarOutlined, ArrowUpOutlined } from '@ant-design/icons';
 import { supabase } from '../../../services/supabaseClient';
@@ -10,61 +10,6 @@ const MainDashboard = () => {
   const [stats, setStats] = useState({ employees: 0, contracts: 0, payroll: 0 });
   const [deptStats, setDeptStats] = useState([]);
   const [attendanceStats, setAttendanceStats] = useState({ presentPct: 0, latePct: 0, absentPct: 0 });
-
-  const loadRealtimeDashboardData = async () => {
-    setLoading(true);
-    const todayStr = dayjs().format('YYYY-MM-DD');
-    const currentMonthStr = dayjs().format('YYYY-MM');
-
-    try {
-      const { data: allProfiles } = await supabase.from('profiles').select('department');
-      const { count: empCount } = await supabase.from('profiles').select('*', { count: 'exact', head: true });
-      const { count: contractCount } = await supabase.from('contracts').select('*', { count: 'exact', head: true });
-      const { data: salaryData, error: salaryError } = await supabase
-  .from('payroll')
-  .select('net_salary')
-  .eq('payroll_month', currentMonthStr);
-
-if (salaryError) throw salaryError;
-
-      const totalSalary = salaryData?.reduce((sum, item) => sum + parseFloat(item.net_salary), 0) || 0;
-      setStats({ employees: empCount || 0, contracts: contractCount || 0, payroll: totalSalary });
-
-      if (allProfiles && allProfiles.length > 0) {
-        const totalEmps = allProfiles.length;
-        const deptCounts = allProfiles.reduce((acc, curr) => {
-          const dept = curr.department || 'Chưa phân phòng';
-          acc[dept] = (acc[dept] || 0) + 1;
-          return acc;
-        }, {});
-
-        const formattedDepts = Object.keys(deptCounts).map(dept => ({
-          name: dept,
-          percentage: Math.round((deptCounts[dept] / totalEmps) * 100)
-        })).sort((a, b) => b.percentage - a.percentage);
-
-        setDeptStats(formattedDepts);
-      }
-
-      const { data: todayAttendance } = await supabase.from('attendance').eq('check_date', todayStr);
-      const totalStaff = empCount || 0;
-      if (totalStaff > 0) {
-        const presentCount = todayAttendance?.filter(a => a.status === 'Present').length || 0;
-        const lateCount = todayAttendance?.filter(a => a.status === 'Late').length || 0;
-        const absentCount = totalStaff - (presentCount + lateCount);
-
-        setAttendanceStats({
-          presentPct: Math.round((presentCount / totalStaff) * 100),
-          latePct: Math.round((lateCount / totalStaff) * 100),
-          absentPct: Math.round((absentCount / totalStaff) * 100)
-        });
-      }
-    } catch (err) {
-      message.error('Lỗi tải dữ liệu Dashboard: ' + err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   useEffect(() => {
     const loadRealtimeDashboardData = async () => {
@@ -124,6 +69,7 @@ if (salaryError) throw salaryError;
         // --- TẦNG 4: CHẤM CÔNG HÔM NAY ---
         const { data: todayAttendance, error: attendanceError } = await supabase
           .from('attendance')
+          .select('status')
           .eq('check_date', todayStr);
 
         if (attendanceError) throw attendanceError;
@@ -140,11 +86,7 @@ if (salaryError) throw salaryError;
           });
         }
       } catch (err) {
-        if (globalMessage) {
-          globalMessage.error('Lỗi tải dữ liệu Dashboard: ' + err.message);
-        } else {
-          console.error('Dashboard Error:', err.message);
-        }
+        message.error('Lỗi tải dữ liệu Dashboard: ' + err.message);
       } finally {
         setLoading(false);
       }

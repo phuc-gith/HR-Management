@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Table, Button, Form, Input, Space, message, Typography } from 'antd';
+import { Card, Table, Button, Form, Input, Space, message } from 'antd';
 import { NotificationOutlined, SendOutlined } from '@ant-design/icons';
 import { supabase } from '../../../services/supabaseClient';
 import dayjs from 'dayjs';
@@ -22,6 +22,19 @@ const AnnouncementManager = () => {
   useEffect(() => {
     const load = async () => { await fetchAnnouncements(); };
     load();
+
+    const channel = supabase
+      .channel('admin-announcements')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'announcements' },
+        () => fetchAnnouncements()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   const handlePublish = async (values) => {

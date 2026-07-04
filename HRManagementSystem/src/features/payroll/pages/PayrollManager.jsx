@@ -1,188 +1,221 @@
-import React, { useEffect, useState } from 'react';
-import { Table, Card, Space, Button, Select, Tag, DatePicker, message } from 'antd';
-import { DollarOutlined, CalculatorOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import React, { useState, useEffect } from 'react';
+import { Card, Table, Button, Row, Col, Statistic, Space, Typography, App } from 'antd';
+import { DollarOutlined, CalculatorOutlined, SyncOutlined } from '@ant-design/icons';
 import { supabase } from '../../../services/supabaseClient';
 import dayjs from 'dayjs';
 
-const PayrollManager = () => {
-  const [payrollList, setPayrollList] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState(dayjs());
-  const [calculating, setCalculating] = useState(false);
+const { Title } = Typography;
 
-  // 1. Lấy dữ liệu bảng lương từ Supabase của tháng được chọn
-  const fetchPayroll = async () => {
+const PayrollManager = () => {
+  const { message } = App.useApp(); 
+  
+  const [payrollData, setPayrollData] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [calculating, setCalculating] = useState(false);
+  const [summary, setSummary] = useState({ totalSalary: 0, count: 0 });
+
+  const currentMonthStr = dayjs().format('YYYY-MM');
+  const STANDARD_WORKING_DAYS = 26;
+
+  const fetchPayrollData = async () => {
     setLoading(true);
-    const monthStr = selectedMonth.format('YYYY-MM');
     try {
-      const { data, error } = await supabase
+      const { data: payrolls, error: payError } = await supabase
         .from('payroll')
         .select(`
-          *,
-          profiles:employee_id (full_name, email, department)
+          id,
+          employee_id,
+          payroll_month,
+          base_salary,
+          allowances,
+          deductions,
+          net_salary,
+          status,
+          profiles (
+            full_name,
+            email,
+            department,
+            position
+          )
         `)
-        .eq('payroll_month', monthStr);
+        .eq('payroll_month', currentMonthStr);
 
-      if (error) throw error;
-      setPayrollList(data || []);
+      if (payError) throw payError;
+
+      const formattedPayrolls = payrolls || [];
+      setPayrollData(formattedPayrolls);
+
+      const sumSalary = formattedPayrolls.reduce((acc, curr) => acc + Number(curr.net_salary || 0), 0);
+      setSummary({ totalSalary: sumSalary, count: formattedPayrolls.length });
     } catch (err) {
-      message.error('Lỗi tải bảng lương: ' + err.message);
+      message.error('Lỗi tải dữ liệu lương: ' + err.message);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    const loadData = async () => { await fetchPayroll(); };
-    loadData();
-  }, [selectedMonth]);
+    fetchPayrollData();
+  }, []);
 
-  // 2. LOGIC TỰ ĐỘNG HÓA TỐI CAO: Quét Đa Tầng (Hợp đồng + Chấm công + Phúc lợi)
   const handleCalculatePayroll = async () => {
     setCalculating(true);
-    const monthStr = selectedMonth.format('YYYY-MM');
-    const startOfMonth = selectedMonth.startOf('month').format('YYYY-MM-DD');
-    const endOfMonth = selectedMonth.endOf('month').format('YYYY-MM-DD');
+    const hideLoading = message.loading('Hệ thống đang quét Hợp đồng, Phúc lợi và Công thực tế...', 0);
+
+    const startOfMonth = dayjs().startOf('month').format('YYYY-MM-DD');
+    const endOfMonth = dayjs().endOf('month').format('YYYY-MM-DD');
 
     try {
-      // Tầng 1: Lấy danh sách hợp đồng còn hiệu lực để lấy Lương cơ bản
+      const { data: profiles, error: profError } = await supabase
+        .from('profiles')
+        .select('id, full_name, base_salary');
+      if (profError) throw profError;
+
+      const { data: attendanceLogs, error: attError } = await supabase
+        .from('attendance')
+        .select('employee_id, status')
+        .gte('check_date', startOfMonth)
+        .lte('check_date', endOfMonth);
+      if (attError) throw attError;
+
       const { data: contracts } = await supabase
         .from('contracts')
         .select('employee_id, basic_salary')
         .eq('status', 'Active');
 
-      if (!contracts || contracts.length === 0) {
-        message.warning('Không tìm thấy hợp đồng lao động nào còn hiệu lực để tính lương!');
-        return;
-      }
+      const { data: promotions } = await supabase
+        .from('promotions')
+        .select('employee_id, new_salary, promotion_date')
+        .gte('promotion_date', startOfMonth)
+        .lte('promotion_date', endOfMonth)
+        .order('promotion_date', { ascending: false });
 
-      // Tầng 2: Lấy dữ liệu chấm công đi muộn/vắng mặt của tháng này
-      const { data: attendance } = await supabase
-        .from('attendance')
-        .gte('check_date', startOfMonth)
-        .lte('check_date', endOfMonth);
-
-      // Tầng 3: Lấy toàn bộ danh sách phúc lợi đã áp dụng cho từng nhân viên
       const { data: empBenefits } = await supabase
         .from('employee_benefits')
         .select(`
           employee_id,
-          benefits:benefit_id (amount)
+          benefit_id,
+          benefits (
+            amount
+          )
         `);
 
-      // Tiến hành vòng lặp tính toán tự động dựa trên mối liên kết logic chéo
-      for (const contract of contracts) {
-        const empId = contract.employee_id;
-        const basicSalary = parseFloat(contract.basic_salary);
+      for (const emp of profiles) {
+        let finalBaseSalary = Number(emp.base_salary || 0);
 
-        // A. Tính toán Khấu trừ từ dữ liệu Chấm công (AD-HRM02)
-        const empLogs = attendance?.filter(a => a.employee_id === empId) || [];
-        const lateCount = empLogs.filter(a => a.status === 'Late').length;
-        const absentCount = empLogs.filter(a => a.status === 'Absent').length;
-        
-        // Quy chế phạt: Muộn trừ 100k, Vắng trừ 500k
-        const deductions = (lateCount * 100000) + (absentCount * 500000);
-
-        // B. TÍNH TOÁN PHÚC LỢI (AD-HRM07) - Cộng dồn toàn bộ gói trợ cấp mà người này được gán
-        const myBenefits = empBenefits?.filter(b => b.employee_id === empId) || [];
-        const totalAllowances = myBenefits.reduce((sum, item) => {
-          return sum + parseFloat(item.benefits?.amount || 0);
-        }, 0);
-
-        // C. Tính lương thực lĩnh cuối cùng
-        const netSalary = basicSalary + totalAllowances - deductions;
-
-        // D. Kiểm tra và đồng bộ hóa ghi đè hoặc thêm mới vào Supabase
-        const { data: existing } = await supabase
-          .from('payroll')
-          .select('id')
-          .eq('employee_id', empId)
-          .eq('payroll_month', monthStr)
-          .maybeSingle();
-
-        const payrollRecord = {
-          employee_id: empId,
-          payroll_month: monthStr,
-          basic_salary: basicSalary,
-          total_allowances: totalAllowances, // Đã cập nhật động theo chính sách phúc lợi
-          attendance_deductions: deductions,
-          net_salary: netSalary,
-          status: 'Draft'
-        };
-
-        if (existing) {
-          await supabase.from('payroll').update(payrollRecord).eq('id', existing.id);
-        } else {
-          await supabase.from('payroll').insert([payrollRecord]);
+        const activeContract = contracts?.find(c => c.employee_id === emp.id);
+        if (activeContract) {
+          finalBaseSalary = Number(activeContract.basic_salary);
         }
+
+        const monthPromotion = promotions?.find((promotion) => promotion.employee_id === emp.id);
+        if (monthPromotion) {
+          finalBaseSalary = Number(monthPromotion.new_salary || finalBaseSalary);
+        }
+
+        const empLogs = attendanceLogs?.filter(log => log.employee_id === emp.id) || [];
+        const actualWorkingDays = empLogs.filter(log => log.status === 'Present' || log.status === 'Late').length;
+        const lateCount = empLogs.filter(log => log.status === 'Late').length;
+
+        const dailyRate = finalBaseSalary / STANDARD_WORKING_DAYS;
+        const earnedSalary = actualWorkingDays * dailyRate;
+
+        const myBenefits = empBenefits?.filter(b => b.employee_id === emp.id) || [];
+        const totalAllowances = myBenefits.reduce((sum, item) => sum + Number(item.benefits?.amount || 0), 0);
+
+        const lateDeduction = lateCount * 50000;
+        const totalDeductions = ((STANDARD_WORKING_DAYS - actualWorkingDays) * dailyRate) + lateDeduction;
+
+        const netSalary = earnedSalary + totalAllowances - lateDeduction;
+
+        const { error: upsertError } = await supabase
+          .from('payroll')
+          .upsert({
+            employee_id: emp.id,             
+            payroll_month: currentMonthStr, 
+            base_salary: finalBaseSalary, 
+            allowances: totalAllowances,   
+            deductions: Math.round(totalDeductions), 
+            net_salary: Math.round(Math.max(0, netSalary)),
+            status: 'Calculated'
+          }, { onConflict: 'employee_id, payroll_month' });
+
+        if (upsertError) throw upsertError;
       }
 
-      message.success(`Hệ thống đã kết nối Phúc lợi & Chấm công để tính xong bảng lương tháng ${monthStr}!`);
-      fetchPayroll();
+      message.success('Hệ thống tính toán: Hợp đồng, Phúc lợi và Công thực tế hoàn tất thành công!');
+      fetchPayrollData(); 
+
     } catch (err) {
-      message.error('Lỗi tính toán lương: ' + err.message);
+      message.error('Thất bại khi liên kết tính lương: ' + err.message);
     } finally {
+      hideLoading();
       setCalculating(false);
     }
   };
 
-  const handlePaySalary = async (id) => {
-    try {
-      const { error } = await supabase.from('payroll').update({ status: 'Paid' }).eq('id', id);
-      if (error) throw error;
-      message.success('Đã xác nhận giải ngân khoản lương này!');
-      fetchPayroll();
-    } catch (err) { message.error(err.message); }
-  };
-
   const columns = [
-    { title: 'Nhân sự', key: 'emp', render: (_, r) => <div><strong>{r.profiles?.full_name}</strong><br/><span style={{ fontSize: '12px', color: '#64748b' }}>{r.profiles?.email}</span></div> },
-    { title: 'Phòng ban', key: 'dept', render: (_, r) => <Tag color="blue">{r.profiles?.department}</Tag> },
-    { title: 'Lương cơ bản', dataIndex: 'basic_salary', key: 'basic', render: (val) => `${new Intl.NumberFormat('vi-VN').format(val)}đ` },
-    { title: 'Tổng trợ cấp (Phúc lợi)', dataIndex: 'total_allowances', key: 'allowance', render: (val) => <span style={{ color: '#10b981', fontWeight: 600 }}>+{new Intl.NumberFormat('vi-VN').format(val)}đ</span> },
-    { title: 'Khấu trừ đi muộn/vắng', dataIndex: 'attendance_deductions', key: 'deduct', render: (val) => <span style={{ color: '#ff4d4f' }}>-{new Intl.NumberFormat('vi-VN').format(val)}đ</span> },
-    { title: 'Thực lĩnh', dataIndex: 'net_salary', key: 'net', render: (val) => <strong style={{ color: '#2563eb', fontSize: '15px' }}>{new Intl.NumberFormat('vi-VN').format(val)}đ</strong> },
-    {
-      title: 'Trạng thái',
-      dataIndex: 'status',
-      key: 'status',
-      render: (status) => (
-        <Tag color={status === 'Paid' ? 'success' : 'orange'}>{status === 'Paid' ? 'Đã chi trả' : 'Bản nháp chờ duyệt'}</Tag>
+    { title: 'Nhân viên', dataIndex: ['profiles', 'full_name'], key: 'full_name', render: (text) => <b>{text}</b> },
+    { 
+      title: 'Phòng ban & Chức vụ', 
+      key: 'dept_pos',
+      render: (_, record) => (
+        <span style={{ fontSize: '13px', color: '#475569' }}>
+          {record.profiles?.department} - <i>{record.profiles?.position}</i>
+        </span>
       )
     },
-    {
-      title: 'Thao tác kế toán',
-      key: 'action',
-      align: 'right',
-      render: (_, record) => (
-        record.status === 'Draft' ? (
-          <Button type="primary" size="small" icon={<CheckCircleOutlined />} onClick={() => handlePaySalary(record.id)}>
-            Thanh toán lương
-          </Button>
-        ) : (
-          <span style={{ color: '#94a3b8', fontSize: '13px', fontStyle: 'italic' }}>Giao dịch hoàn tất</span>
-        )
-      ),
-    },
+    { title: 'Lương cơ bản thực tế', dataIndex: 'base_salary', key: 'base_salary', render: (val) => `${new Intl.NumberFormat('vi-VN').format(val || 0)}đ` },
+    { title: 'Tổng Phúc lợi (Áp dụng)', dataIndex: 'allowances', key: 'allowances', render: (val) => <span style={{ color: '#059669', fontWeight: 500 }}>+{new Intl.NumberFormat('vi-VN').format(val || 0)}đ</span> },
+    { title: 'Tổng Khấu trừ', dataIndex: 'deductions', key: 'deductions', render: (val) => <span style={{ color: '#ef4444' }}>-{new Intl.NumberFormat('vi-VN').format(val || 0)}đ</span> },
+    { title: 'Thực lĩnh thực tế (Net)', dataIndex: 'net_salary', key: 'net_salary', render: (val) => <b style={{ color: '#1d4ed8', fontSize: '15px' }}>{new Intl.NumberFormat('vi-VN').format(val || 0)}đ</b> }
   ];
 
   return (
-    <Card 
-      bordered={false}
-      style={{ borderRadius: '12px', boxShadow: '0 4px 20px rgba(0,0,0,0.05)' }}
-      title={<span><DollarOutlined style={{ color: '#2563eb' }} /> Quản lý Lương thưởng & Thực lĩnh (AD-HRM03)</span>}
-      extra={
-        <Button type="primary" ghost icon={<CalculatorOutlined />} loading={calculating} onClick={handleCalculatePayroll} style={{ borderRadius: '8px', height: '40px' }}>
-          Khởi tạo & Tính lương tự động
-        </Button>
-      }
-    >
-      <div style={{ marginBottom: 24 }}>
-        <DatePicker picker="month" value={selectedMonth} onChange={date => date && setSelectedMonth(date)} format="Tháng MM / YYYY" style={{ height: '40px', borderRadius: '8px' }} allowClear={false} />
-      </div>
+    <Space direction="vertical" size="large" style={{ width: '100%' }}>
+      <Row gutter={24}>
+        <Col span={12}>
+          <Card variant="borderless" style={{ borderRadius: '12px' }}>
+            <Statistic 
+              title="Tổng quỹ lương giải ngân thực tế (Net)" 
+              value={summary.totalSalary} 
+              formatter={(v) => `${new Intl.NumberFormat('vi-VN').format(v)}đ`} 
+              prefix={<DollarOutlined style={{ color: '#10b981' }} />}
+              styles={{ content: { color: '#10b981', fontWeight: 700 } }}
+            />
+          </Card>
+        </Col>
+        <Col span={12}>
+          <Card variant="borderless" style={{ borderRadius: '12px' }}>
+            <Statistic 
+              title="Số phiếu lương đã đồng bộ hệ thống" 
+              value={summary.count} 
+              prefix={<CalculatorOutlined style={{ color: '#3b82f6' }} />}
+              styles={{ content: { color: '#3b82f6', fontWeight: 700 } }}
+            />
+          </Card>
+        </Col>
+      </Row>
 
-      <Table columns={columns} dataSource={payrollList} rowKey="id" loading={loading} bordered={false} />
-    </Card>
+      <Card 
+        variant="borderless" 
+        style={{ borderRadius: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.02)' }}
+        title={<Title level={4} style={{ margin: 0 }}>💵 Kết toán Hệ thống Lương Toàn diện (AD-HRM03)</Title>}
+        extra={
+          <Button 
+            type="primary" 
+            icon={<SyncOutlined spin={calculating} />} 
+            loading={calculating}
+            onClick={handleCalculatePayroll}
+            style={{ height: '40px', borderRadius: '8px', fontWeight: 600, backgroundColor: '#2563eb' }}
+          >
+            Đồng bộ & Tính lương tự động
+          </Button>
+        }
+      >
+        <Table columns={columns} dataSource={payrollData} rowKey="id" loading={loading} pagination={{ pageSize: 5 }} />
+      </Card>
+    </Space>
   );
 };
 

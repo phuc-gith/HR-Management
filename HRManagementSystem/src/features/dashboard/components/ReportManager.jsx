@@ -1,13 +1,13 @@
-import React, { useState } from 'react';
-import { Card, Button, Space, Radio, Alert, Typography } from 'antd';
+import { useState } from 'react';
+import { Card, Button, Space, Radio, Alert, Typography, App } from 'antd';
 import { FileExcelOutlined } from '@ant-design/icons';
 import { supabase } from '../../../services/supabaseClient';
-import { globalMessage } from '../../../components/Layout/AdminLayout'; // Gọi biến toàn cục
 import dayjs from 'dayjs';
 
 const { Title } = Typography;
 
 const ReportManager = () => {
+  const { message } = App.useApp();
   const [exportType, setExportType] = useState('profiles');
   const [loading, setLoading] = useState(false);
 
@@ -31,7 +31,7 @@ const ReportManager = () => {
       }
 
       if (dataToExport.length === 0) {
-        if (globalMessage) globalMessage.warning('Không tìm thấy bản ghi nào trong Database để kết xuất!');
+        message.warning('Không tìm thấy bản ghi nào trong Database để kết xuất!');
         setLoading(false);
         return;
       }
@@ -49,13 +49,9 @@ const ReportManager = () => {
       link.click();
       document.body.removeChild(link);
 
-      if (globalMessage) globalMessage.success('Kết xuất và đóng gói file dữ liệu thành công!');
+      message.success('Kết xuất và đóng gói file dữ liệu thành công!');
     } catch (err) {
-      if (globalMessage) {
-        globalMessage.error('Lỗi khi truy vấn xuất file: ' + err.message);
-      } else {
-        console.error(err.message);
-      }
+      message.error('Lỗi khi truy vấn xuất file: ' + err.message);
     } finally {
       setLoading(false);
     }

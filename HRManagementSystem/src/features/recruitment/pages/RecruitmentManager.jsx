@@ -1,89 +1,142 @@
-import React, { useEffect, useState } from 'react';
-import { Table, Card, Space, Button, Tag, message, Select, DatePicker, Modal, Form, Input } from 'antd';
-import { SolutionOutlined, CalendarOutlined, MailOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
+import React, { useState, useEffect } from 'react';
+import { Card, Table, Button, Modal, Form, Input, Select, Tag, Typography, message } from 'antd';
+import { PlusOutlined, UserOutlined } from '@ant-design/icons';
 import { supabase } from '../../../services/supabaseClient';
-import dayjs from 'dayjs';
+
+const { Title } = Typography;
 
 const RecruitmentManager = () => {
   const [candidates, setCandidates] = useState([]);
   const [loading, setLoading] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedCandidate, setSelectedCandidate] = useState(null);
   const [form] = Form.useForm();
 
   const fetchCandidates = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.from('candidates').select('*').order('created_at', { ascending: false });
+      // Gọi trực tiếp dữ liệu từ bảng candidates trong database về
+      const { data, error } = await supabase
+        .from('candidates')
+        .select('*')
+        .order('created_at', { ascending: false });
+
       if (error) throw error;
       setCandidates(data || []);
-    } catch (err) { message.error('Lỗi tải dữ liệu: ' + err.message); }
-    finally { setLoading(false); }
+    } catch (err) {
+      message.error('Lỗi tải danh sách ứng viên: ' + err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    const loadData = async () => { await fetchCandidates(); };
-    loadData();
+    fetchCandidates();
+
+    const channel = supabase
+      .channel('admin-candidates')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'candidates' },
+        () => fetchCandidates()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
-  // Cập nhật trạng thái ứng viên hoặc đặt lịch phỏng vấn
-  const handleUpdateStatus = async (id, status, extraFields = {}) => {
+  const handleCreateCandidate = async (values) => {
     try {
-      const { error } = await supabase.from('candidates').update({ status, ...extraFields }).eq('id', id);
+      // Đảm bảo dữ liệu trích xuất từ form đầy đủ, khớp 100% với database
+      const { error } = await supabase
+        .from('candidates')
+        .insert([
+          {
+            full_name: values.full_name,
+            email: values.email,
+            phone: values.phone,
+            position_applied: values.position_applied, // Giá trị lấy từ ô Select, không lo bị null
+            status: values.status || 'Applied'
+          }
+        ]);
+
       if (error) throw error;
-      message.success('Cập nhật trạng thái quy trình tuyển dụng thành công!');
+
+      message.success('Thêm hồ sơ ứng viên mới thành công!');
       setIsModalOpen(false);
+      form.resetFields();
       fetchCandidates();
-    } catch (err) { message.error('Lỗi hệ thống: ' + err.message); }
+    } catch (err) {
+      message.error('Lỗi tạo hồ sơ: ' + err.message);
+    }
   };
 
   const columns = [
-    { title: 'Ứng viên', key: 'candidate_name', render: (_, r) => <div><strong>{r.full_name}</strong><br/><span style={{ fontSize: '12px', color: '#64748b' }}>{r.email} | {r.phone}</span></div> },
-    { title: 'Vị trí ứng tuyển', dataIndex: 'position_applied', key: 'position_applied', render: (pos) => <Tag color="blue">{pos}</Tag> },
-    { 
-      title: 'Trạng thái quy trình', 
-      dataIndex: 'status', 
+    { title: 'Họ và Tên', dataIndex: 'full_name', key: 'full_name', render: (text) => <b>{text}</b> },
+    { title: 'Email', dataIndex: 'email', key: 'email' },
+    { title: 'Số điện thoại', dataIndex: 'phone', key: 'phone' },
+    { title: 'Vị trí ứng tuyển', dataIndex: 'position_applied', key: 'position_applied', render: (text) => <Tag color="blue">{text}</Tag> },
+    {
+      title: 'Nguồn hồ sơ',
+      key: 'candidate_type',
+      render: (_, record) => (
+        <Tag color={record.candidate_type === 'Internal' ? 'purple' : 'default'}>
+          {record.candidate_type === 'Internal' ? 'Ứng tuyển nội bộ' : 'Tuyển ngoài'}
+        </Tag>
+      )
+    },
+    {
+      title: 'Trạng thái',
+      dataIndex: 'status',
       key: 'status',
       render: (status) => {
-        const config = {
-          Applied: { color: 'blue', text: 'Vòng lọc hồ sơ (CV)' },
-          Interviewing: { color: 'warning', text: 'Vòng phỏng vấn' },
-          Offered: { color: 'success', text: 'Đã gửi Offer nhận việc' },
-          Rejected: { color: 'error', text: 'Hồ sơ không đạt' }
-        };
-        return <Tag color={config[status]?.color} style={{ fontWeight: 600 }}>{config[status]?.text}</Tag>;
+        let color = 'gold';
+        if (status === 'Interviewed') color = 'purple';
+        if (status === 'Hired') color = 'green';
+        if (status === 'Rejected') color = 'red';
+        return <Tag color={color}>{status}</Tag>;
       }
-    },
-    { title: 'Lịch phỏng vấn', dataIndex: 'interview_date', key: 'interview_date', render: (date) => date ? dayjs(date).format('DD/MM/YYYY HH:mm') : <span style={{ color: '#bfbfbf', fontStyle: 'italic' }}>Chưa xếp lịch</span> },
-    {
-      title: 'Thao tác xử lý hồ sơ',
-      key: 'actions',
-      align: 'right',
-      render: (_, record) => (
-        <Space size="small">
-          {record.status === 'Applied' && (
-            <Button type="primary" size="small" icon={<CalendarOutlined />} onClick={() => { setSelectedCandidate(record); setIsModalOpen(true); }}>Hẹn phỏng vấn</Button>
-          )}
-          {record.status === 'Interviewing' && (
-            <Button size="small" style={{ backgroundColor: '#10b981', color: '#fff', borderColor: '#10b981' }} icon={<CheckCircleOutlined />} onClick={() => handleUpdateStatus(record.id, 'Offered')}>Thông qua / Gửi Offer</Button>
-          )}
-          {record.status !== 'Offered' && record.status !== 'Rejected' && (
-            <Button danger size="small" icon={<CloseCircleOutlined />} onClick={() => handleUpdateStatus(record.id, 'Rejected')}>Loại hồ sơ</Button>
-          )}
-        </Space>
-      )
     }
   ];
 
   return (
-    <Card bordered={false} style={{ borderRadius: '12px', boxShadow: '0 4px 20px rgba(0,0,0,0.05)' }} title={<span><SolutionOutlined style={{ color: '#2563eb' }} /> Phân hệ Quy trình Tuyển dụng & Sàng lọc Ứng viên (AD-HRM14)</span>}>
-      <Table columns={columns} dataSource={candidates} rowKey="id" loading={loading} bordered={false} />
+    <Card 
+      variant="borderless" 
+      style={{ borderRadius: '12px' }}
+      title={<Title level={4} style={{ margin: 0 }}>🎯 Quy trình Quản lý Tuyển dụng (AD-HRM14)</Title>}
+      extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>Thêm ứng viên</Button>}
+    >
+      <Table columns={columns} dataSource={candidates} rowKey="id" loading={loading} pagination={{ pageSize: 8 }} />
 
-      {/* Modal sắp xếp lịch phỏng vấn */}
-      <Modal open={isModalOpen} title={`Sắp xếp lịch hẹn phỏng vấn cho: ${selectedCandidate?.full_name}`} onCancel={() => setIsModalOpen(false)} onOk={() => form.submit()} destroyOnClose>
-        <Form form={form} layout="vertical" onFinish={(v) => handleUpdateStatus(selectedCandidate.id, 'Interviewing', { interview_date: v.interview_date.format() })} style={{ marginTop: '20px' }}>
-          <Form.Item name="interview_date" label="Chọn ngày giờ phỏng vấn" rules={[{ required: true, message: 'Vui lòng chọn thời gian!' }]}>
-            <DatePicker showTime style={{ width: '100%' }} size="large" format="DD/MM/YYYY HH:mm" />
+      <Modal title="Thêm hồ sơ ứng viên mới" open={isModalOpen} onCancel={() => setIsModalOpen(false)} onOk={() => form.submit()} destroyOnClose>
+        <Form form={form} layout="vertical" onFinish={handleCreateCandidate} initialValues={{ status: 'Applied' }}>
+          <Form.Item name="full_name" label="Họ và Tên" rules={[{ required: true, message: 'Vui lòng điền họ tên!' }]}>
+            <Input prefix={<UserOutlined />} placeholder="Nguyễn Văn A" />
+          </Form.Item>
+          
+          <Form.Item name="email" label="Thư điện tử (Email)" rules={[{ required: true, type: 'email', message: 'Vui lòng nhập đúng định dạng Email!' }]}>
+            <Input placeholder="example@gmail.com" />
+          </Form.Item>
+
+          <Form.Item name="phone" label="Số điện thoại" rules={[{ required: true, message: 'Vui lòng nhập số điện thoại liên hệ!' }]}>
+            <Input placeholder="09xxxxxxxx" />
+          </Form.Item>
+
+          <Form.Item name="position_applied" label="Vị trí ứng tuyển" rules={[{ required: true, message: 'Mục này bắt buộc, không được để trống!' }]}>
+            <Select placeholder="-- Lựa chọn vị trí tuyển dụng --">
+              <Select.Option value="Lập trình viên ReactJS">Lập trình viên ReactJS</Select.Option>
+              <Select.Option value="Kỹ sư An ninh mạng">Kỹ sư An ninh mạng</Select.Option>
+              <Select.Option value="Chuyên viên Tuyển dụng">Chuyên viên Tuyển dụng</Select.Option>
+              <Select.Option value="Thực tập sinh HR">Thực tập sinh HR</Select.Option>
+            </Select>
+          </Form.Item>
+
+          <Form.Item name="status" label="Trạng thái ban đầu">
+            <Select>
+              <Select.Option value="Applied">Nộp hồ sơ (Applied)</Select.Option>
+              <Select.Option value="Interviewed">Đang phỏng vấn (Interviewed)</Select.Option>
+            </Select>
           </Form.Item>
         </Form>
       </Modal>

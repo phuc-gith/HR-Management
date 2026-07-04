@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Form, Input, Button, message, Space } from 'antd';
+import { Card, Form, Input, Button, message } from 'antd';
 import { SettingOutlined, SaveOutlined } from '@ant-design/icons';
 import { supabase } from '../../../services/supabaseClient';
 

@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { Layout, Menu, Avatar, Dropdown, Space, Button, ConfigProvider, App } from 'antd';
+import { useState } from 'react';
+import { Layout, Menu, Avatar, Dropdown, Button, ConfigProvider, App } from 'antd';
 import { 
   UserOutlined, DashboardOutlined, CalendarOutlined, 
-  DollarOutlined, LogoutOutlined, SafetyCertificateOutlined,
+  DollarOutlined, LogoutOutlined,
   NotificationOutlined, SolutionOutlined, BarChartOutlined, 
   SettingOutlined, MenuFoldOutlined, MenuUnfoldOutlined
 } from '@ant-design/icons';
@@ -10,15 +10,6 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
 const { Header, Sider, Content } = Layout;
-
-// KHỞI TẠO BIẾN THÔNG BÁO TOÀN CỤC EXPORT ĐI CÁC TRANG CON
-export let globalMessage = null;
-
-const MessageConfigurator = () => {
-  const { message } = App.useApp();
-  globalMessage = message;
-  return null;
-};
 
 const AdminLayout = () => {
   const [collapsed, setCollapsed] = useState(false);
@@ -124,7 +115,6 @@ const AdminLayout = () => {
       }}
     >
       <App>
-        <MessageConfigurator />
         <Layout style={{ minHeight: '100vh' }}>
           <Sider trigger={null} collapsible collapsed={collapsed} width={280} style={{ position: 'sticky', top: 0, height: '100vh', zIndex: 10, borderRight: '1px solid #1e293b' }}>
             <div style={{ height: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 24px' }}>
